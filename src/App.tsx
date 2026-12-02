@@ -106,6 +106,8 @@ export default function App() {
   const [yieldVal, setYieldVal] = useState('');
   const [, setPrice] = useState('');
   const [isinCopied, setIsinCopied] = useState(false);
+  const [discoveredIsins, setDiscoveredIsins] = useState<Record<string, string>>({});
+  const [isCheckingIsin, setIsCheckingIsin] = useState(false);
 
   // --- Initialization ---
   useEffect(() => {
@@ -151,11 +153,58 @@ export default function App() {
     () => MATURITY_INVENTORY.find(item => item.value === tenorText),
     [tenorText]
   );
-  const selectedIsin = selectedMaturity?.isin ?? '';
+  const selectedMaturityKey = selectedMaturity
+    ? `${selectedMaturity.type}:${selectedMaturity.dateStr}`
+    : '';
+  const selectedIsin = selectedMaturity
+    ? (selectedMaturity.isin || discoveredIsins[selectedMaturityKey] || '')
+    : '';
 
   useEffect(() => {
     setIsinCopied(false);
   }, [selectedIsin]);
+
+  // Automatically check and populate ISIN for newly issued future bills not yet in the local registry
+  useEffect(() => {
+    if (!selectedMaturity || selectedMaturity.isin) {
+      setIsCheckingIsin(false);
+      return;
+    }
+
+    const key = `${selectedMaturity.type}:${selectedMaturity.dateStr}`;
+    if (key in discoveredIsins) {
+      setIsCheckingIsin(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsCheckingIsin(true);
+
+    const params = new URLSearchParams({
+      date: selectedMaturity.dateStr,
+      type: selectedMaturity.type,
+    });
+
+    fetch(`/api/isin?${params.toString()}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { isin?: string } | null) => {
+        if (controller.signal.aborted) return;
+        const resolved = typeof data?.isin === 'string' ? data.isin : '';
+        setDiscoveredIsins((prev) => ({ ...prev, [key]: resolved }));
+      })
+      .catch(() => {
+        // Ignore aborts and transient network errors so user can retry on re-selection
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsCheckingIsin(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [selectedMaturity, discoveredIsins]);
 
   // --- Tenor Calculation ---
   const tenorInfo = useMemo(() => {
@@ -655,9 +704,11 @@ export default function App() {
                       tabIndex={-1}
                       className="block w-full px-3 py-1.5 pr-10 bg-gray-100 border border-gray-300 rounded-md shadow-sm font-mono tracking-wide text-gray-800 placeholder-gray-400 focus:outline-none"
                       placeholder={
-                        selectedMaturity
-                          ? 'No ISIN available for this maturity'
-                          : 'Auto-filled when bill is selected'
+                        isCheckingIsin
+                          ? 'Checking ISIN...'
+                          : selectedMaturity
+                            ? 'No ISIN issued yet for this maturity'
+                            : 'Auto-filled when bill is selected'
                       }
                     />
                     {selectedIsin && (

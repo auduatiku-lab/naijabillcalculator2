@@ -6,7 +6,7 @@
 /**
  * Computes the ISO 6166 Luhn check digit for an 11-character ISIN base.
  */
-function computeIsinCheckDigit(base11: string): string {
+export function computeIsinCheckDigit(base11: string): string {
   let digits = '';
   for (const ch of base11.toUpperCase()) {
     if (ch >= 'A' && ch <= 'Z') {
@@ -35,7 +35,7 @@ function computeIsinCheckDigit(base11: string): string {
  * Builds the official CSCS/CBN NTB ISIN (`NGT` + tenorCode + `DDMMYY` + ISO 6166 check digit)
  * where tenorCode is `'01'` (91-day), `'02'` (182-day), or `'03'` (364-day).
  */
-function buildNtbIsin(dateStr: string, tenorCode: '01' | '02' | '03'): string {
+export function buildNtbIsin(dateStr: string, tenorCode: '01' | '02' | '03'): string {
   const [y, m, d] = dateStr.split('-');
   const base11 = `NGT${tenorCode}${d}${m}${y.slice(2)}`;
   return `${base11}${computeIsinCheckDigit(base11)}`;
@@ -127,10 +127,12 @@ export const OMO_ISIN_BY_DATE: Record<string, string> = {
   '2027-04-13': 'NGO5L1304270',
   '2027-04-20': 'NGO9K2004279',
   '2027-05-04': 'NGO2L0405273',
+  '2027-05-18': 'NGO7L1805272',
   '2027-06-22': 'NGO4K2206271',
   '2027-07-20': 'NGO1I2007273',
   '2027-08-03': 'NGO3L0308277',
   '2027-10-05': 'NGO6L0510271',
+  '2027-10-19': 'NGO8L1910278',
   '2027-11-02': 'NGO4L0211271',
 };
 
