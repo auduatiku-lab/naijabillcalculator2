@@ -1,0 +1,37 @@
+name: Update NTB and OMO ISINs
+
+on:
+  schedule:
+    # Runs Monday–Friday at 19:00 UTC (20:00 WAT), after CBN auctions settle
+    - cron: '0 19 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-isins:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch and verify latest NTB and OMO ISINs
+        run: node scripts/update-isins.mjs
+
+      - name: Commit updated ISIN registry if changed
+        run: |
+          if [ -n "$(git status --porcelain public/isins.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add public/isins.json
+            git commit -m "chore: update verified NTB and OMO ISINs"
+            git push
+          else
+            echo "No new ISIN changes to commit."
+          fi

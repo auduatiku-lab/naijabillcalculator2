@@ -106,6 +106,7 @@ export default function App() {
   const [yieldVal, setYieldVal] = useState('');
   const [, setPrice] = useState('');
   const [isinCopied, setIsinCopied] = useState(false);
+  const [remoteIsins, setRemoteIsins] = useState<Record<string, string>>({});
   const [discoveredIsins, setDiscoveredIsins] = useState<Record<string, string>>({});
   const [isCheckingIsin, setIsCheckingIsin] = useState(false);
 
@@ -119,6 +120,48 @@ export default function App() {
       year: 'numeric'
     });
     setSettlementDate(formatted);
+  }, []);
+
+  // Load auto-updated public/isins.json so static frontends (e.g. GitHub Pages/Vercel) always receive fresh ISINs
+  useEffect(() => {
+    const controller = new AbortController();
+    const validIsinPattern = /^NG[OT][0-9A-Z]{8}\d$/;
+    const validDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const baseUrl = import.meta.env.BASE_URL || '/';
+    const isinsUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}isins.json`;
+
+    fetch(isinsUrl, { cache: 'no-cache', signal: controller.signal })
+      .then((res) => {
+        const contentType = res.headers.get('content-type') || '';
+        return res.ok && contentType.includes('application/json') ? res.json() : null;
+      })
+      .then((data: { ntb?: Record<string, unknown>; omo?: Record<string, unknown> } | null) => {
+        if (controller.signal.aborted || !data || typeof data !== 'object') return;
+        const merged: Record<string, string> = {};
+        for (const [billType, bucket] of [
+          ['NTB', data.ntb],
+          ['OMO', data.omo],
+        ] as const) {
+          if (!bucket || typeof bucket !== 'object') continue;
+          for (const [dateStr, isinVal] of Object.entries(bucket)) {
+            if (
+              validDatePattern.test(dateStr) &&
+              typeof isinVal === 'string' &&
+              validIsinPattern.test(isinVal)
+            ) {
+              merged[`${billType}:${dateStr}`] = isinVal;
+            }
+          }
+        }
+        setRemoteIsins(merged);
+      })
+      .catch(() => {
+        // Ignore offline/abort errors; local registry remains active
+      });
+
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   // --- Filtered Maturities ---
@@ -157,14 +200,14 @@ export default function App() {
     ? `${selectedMaturity.type}:${selectedMaturity.dateStr}`
     : '';
   const selectedIsin = selectedMaturity
-    ? (selectedMaturity.isin || discoveredIsins[selectedMaturityKey] || '')
+    ? (selectedMaturity.isin || remoteIsins[selectedMaturityKey] || discoveredIsins[selectedMaturityKey] || '')
     : '';
 
   useEffect(() => {
     setIsinCopied(false);
   }, [selectedIsin]);
 
-  // Automatically check and populate ISIN for newly issued future bills not yet in the local registry
+  // Automatically check /api/isin for newly issued future bills when running with a backend/serverless route
   useEffect(() => {
     if (!selectedMaturity || selectedMaturity.isin) {
       setIsCheckingIsin(false);
@@ -172,7 +215,7 @@ export default function App() {
     }
 
     const key = `${selectedMaturity.type}:${selectedMaturity.dateStr}`;
-    if (key in discoveredIsins) {
+    if (key in remoteIsins || key in discoveredIsins) {
       setIsCheckingIsin(false);
       return;
     }
@@ -186,14 +229,20 @@ export default function App() {
     });
 
     fetch(`/api/isin?${params.toString()}`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        const contentType = res.headers.get('content-type') || '';
+        return res.ok && contentType.includes('application/json') ? res.json() : null;
+      })
       .then((data: { isin?: string } | null) => {
-        if (controller.signal.aborted) return;
-        const resolved = typeof data?.isin === 'string' ? data.isin : '';
+        if (controller.signal.aborted || !data) return;
+        const resolved =
+          typeof data.isin === 'string' && /^NG[OT][0-9A-Z]{8}\d$/.test(data.isin)
+            ? data.isin
+            : '';
         setDiscoveredIsins((prev) => ({ ...prev, [key]: resolved }));
       })
       .catch(() => {
-        // Ignore aborts and transient network errors so user can retry on re-selection
+        // Ignore aborts, offline errors, or static-host 404s
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -204,7 +253,7 @@ export default function App() {
     return () => {
       controller.abort();
     };
-  }, [selectedMaturity, discoveredIsins]);
+  }, [selectedMaturity, remoteIsins, discoveredIsins]);
 
   // --- Tenor Calculation ---
   const tenorInfo = useMemo(() => {
