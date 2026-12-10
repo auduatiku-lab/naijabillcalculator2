@@ -254,10 +254,7 @@ async function main() {
   const omoDates = [...new Set((omoFilter.data || []).map((x) => parseTickerDate(x.ticker)).filter(Boolean))].sort();
   for (const dateStr of omoDates) {
     if (current.omo[dateStr]) continue;
-    // Focus on Tuesday maturities (which appear in the calculator dropdown)
     const [y, m, d] = dateStr.split('-').map(Number);
-    const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-    if (dayOfWeek !== 2) continue;
 
     const ddmm = `${String(d).padStart(2, '0')}${String(m).padStart(2, '0')}${String(y).slice(2)}`;
     const letters = getOrderedLetters(current.latestOmoLetter);

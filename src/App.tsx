@@ -8,14 +8,37 @@ import { Copy, Check } from 'lucide-react';
 import { getBillIsin } from './isinRegistry';
 
 // --- Constants & Helpers ---
-const MATURITY_INVENTORY = (() => {
-  const inventory = [];
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+interface MaturityItem {
+  value: string;
+  dateStr: string;
+  type: 'OMO' | 'NTB';
+  isin: string;
+}
+
+function buildMaturityItem(dateStr: string, type: 'OMO' | 'NTB'): MaturityItem {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const formattedDate = `${d} ${MONTHS_SHORT[m - 1]} ${y}`;
+  return {
+    value: `${formattedDate} ${type}`,
+    dateStr,
+    type,
+    isin: getBillIsin(dateStr, type),
+  };
+}
+
+// Known off-day CBN maturities (e.g., holiday-shifted Wednesday OMOs)
+const EXTRA_OFF_DAY_MATURITIES: ReadonlyArray<readonly [string, 'OMO' | 'NTB']> = [
+  ['2027-05-05', 'OMO'],
+];
+
+const MATURITY_INVENTORY: MaturityItem[] = (() => {
+  const itemsByKey = new Map<string, MaturityItem>();
   const start = new Date(2025, 0, 1); // Start from Jan 2025
   const end = new Date();
   end.setFullYear(end.getFullYear() + 2); // Generate up to 2 years from now
-  
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  
+
   let current = new Date(start);
   while (current <= end) {
     const dayOfWeek = current.getDay();
@@ -26,20 +49,22 @@ const MATURITY_INVENTORY = (() => {
       const m = String(current.getMonth() + 1).padStart(2, '0');
       const d = String(current.getDate()).padStart(2, '0');
       const dateStr = `${y}-${m}-${d}`;
-      
-      const formattedDate = `${current.getDate()} ${months[current.getMonth()]} ${current.getFullYear()}`;
       const type: 'OMO' | 'NTB' = dayOfWeek === 2 ? 'OMO' : 'NTB';
-      
-      inventory.push({
-        value: `${formattedDate} ${type}`,
-        dateStr: dateStr,
-        type,
-        isin: getBillIsin(dateStr, type),
-      });
+      itemsByKey.set(`${type}:${dateStr}`, buildMaturityItem(dateStr, type));
     }
     current.setDate(current.getDate() + 1);
   }
-  return inventory;
+
+  for (const [dateStr, type] of EXTRA_OFF_DAY_MATURITIES) {
+    const key = `${type}:${dateStr}`;
+    if (!itemsByKey.has(key)) {
+      itemsByKey.set(key, buildMaturityItem(dateStr, type));
+    }
+  }
+
+  return Array.from(itemsByKey.values()).sort((a, b) =>
+    a.dateStr.localeCompare(b.dateStr) || a.type.localeCompare(b.type)
+  );
 })();
 
 function isLeapYear(year: number) {
@@ -164,6 +189,25 @@ export default function App() {
     };
   }, []);
 
+  // --- Combined Maturity Inventory (including any off-day bills from isins.json) ---
+  const allMaturities = useMemo(() => {
+    const existingKeys = new Set(MATURITY_INVENTORY.map((item) => `${item.type}:${item.dateStr}`));
+    const extras: MaturityItem[] = [];
+
+    for (const [key, isinVal] of Object.entries(remoteIsins) as Array<[string, string]>) {
+      if (existingKeys.has(key)) continue;
+      const [type, dateStr] = key.split(':') as ['OMO' | 'NTB', string];
+      if ((type === 'OMO' || type === 'NTB') && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        extras.push({ ...buildMaturityItem(dateStr, type), isin: isinVal });
+      }
+    }
+
+    if (extras.length === 0) return MATURITY_INVENTORY;
+    return [...MATURITY_INVENTORY, ...extras].sort(
+      (a, b) => a.dateStr.localeCompare(b.dateStr) || a.type.localeCompare(b.type)
+    );
+  }, [remoteIsins]);
+
   // --- Filtered Maturities ---
   const filteredMaturities = useMemo(() => {
     const today = new Date();
@@ -176,7 +220,7 @@ export default function App() {
     const searchTokens = tenorText.toLowerCase().trim().split(/\s+/).filter(t => t.length > 0);
     const isSearching = searchTokens.length > 0;
 
-    return MATURITY_INVENTORY.filter(item => {
+    return allMaturities.filter(item => {
       const [year, month, day] = item.dateStr.split('-').map(Number);
       const localMaturityDate = new Date(year, month - 1, day);
 
@@ -189,12 +233,12 @@ export default function App() {
       }
       return true;
     });
-  }, [tenorText]);
+  }, [tenorText, allMaturities]);
 
   // --- Selected Maturity & ISIN ---
   const selectedMaturity = useMemo(
-    () => MATURITY_INVENTORY.find(item => item.value === tenorText),
-    [tenorText]
+    () => allMaturities.find(item => item.value === tenorText),
+    [tenorText, allMaturities]
   );
   const selectedMaturityKey = selectedMaturity
     ? `${selectedMaturity.type}:${selectedMaturity.dateStr}`
