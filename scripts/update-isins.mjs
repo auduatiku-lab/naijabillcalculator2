@@ -75,6 +75,7 @@ const SEED_NTB_ISSUES = [
   ['2027-05-20', '03'],
   ['2027-05-27', '02'],
   ['2027-06-03', '03'],
+  ['2027-06-10', '02'],
   ['2027-06-17', '03'],
   ['2027-07-08', '03'],
   ['2027-07-15', '03'],
@@ -91,10 +92,11 @@ const SEED_NTB_ISSUES = [
   ['2027-11-11', '03'],
   ['2027-11-25', '03'],
   ['2027-12-02', '03'],
+  ['2027-12-09', '03'],
 ];
 
 const SEED_DATA = {
-  latestOmoLetter: 'L',
+  latestOmoLetter: 'M',
   ntb: Object.fromEntries(
     SEED_NTB_ISSUES.map(([dateStr, tenorCode]) => [dateStr, buildNtbIsin(dateStr, tenorCode)])
   ),
@@ -123,9 +125,11 @@ const SEED_DATA = {
     '2027-04-20': 'NGO9K2004279',
     '2027-05-04': 'NGO2L0405273',
     '2027-05-18': 'NGO7L1805272',
+    '2027-05-25': 'NGO9L2505273',
     '2027-06-22': 'NGO4K2206271',
     '2027-07-20': 'NGO1I2007273',
     '2027-08-03': 'NGO3L0308277',
+    '2027-09-07': 'NGO1M0709278',
     '2027-10-05': 'NGO6L0510271',
     '2027-10-19': 'NGO8L1910278',
     '2027-11-02': 'NGO4L0211271',
@@ -137,7 +141,7 @@ function sleep(ms) {
 }
 
 async function fetchOpenFigi(url, payload) {
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -148,7 +152,7 @@ async function fetchOpenFigi(url, payload) {
       signal: AbortSignal.timeout(15000),
     });
     if (res.status === 429) {
-      await sleep(4000 * (attempt + 1));
+      await sleep(12000 * (attempt + 1));
       continue;
     }
     if (!res.ok) {
@@ -255,6 +259,9 @@ async function main() {
   for (const dateStr of omoDates) {
     if (current.omo[dateStr]) continue;
     const [y, m, d] = dateStr.split('-').map(Number);
+    const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    // Skip legacy early-2026 non-Tuesday OMOs (maturing Jan-Apr 2027) so we don't burn rate limit on old series
+    if (dayOfWeek !== 2 && dateStr < '2027-05-01') continue;
 
     const ddmm = `${String(d).padStart(2, '0')}${String(m).padStart(2, '0')}${String(y).slice(2)}`;
     const letters = getOrderedLetters(current.latestOmoLetter);
@@ -269,7 +276,7 @@ async function main() {
         OPENFIGI_MAPPING_URL,
         batch.map((idValue) => ({ idType: 'ID_ISIN', idValue }))
       );
-      await sleep(700);
+      await sleep(2600);
 
       for (let i = 0; i < batch.length; i++) {
         if (mapped[i]?.data?.length && VALID_ISIN_REGEX.test(batch[i])) {

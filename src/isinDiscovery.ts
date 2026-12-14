@@ -37,7 +37,7 @@ interface OpenFigiFilterResponse {
 const isinCache = new Map<string, IsinLookupResult>();
 const inFlightLookups = new Map<string, Promise<IsinLookupResult>>();
 
-let latestDiscoveredOmoLetter = 'L';
+let latestDiscoveredOmoLetter = 'M';
 let openFigiQueue: Promise<unknown> = Promise.resolve();
 let lastOpenFigiCallAt = 0;
 
