@@ -129,11 +129,13 @@ export default function App() {
   // Results / Bidirectional values
   const [consideration, setConsideration] = useState('');
   const [yieldVal, setYieldVal] = useState('');
+  const [taxRate, setTaxRate] = useState('');
   const [, setPrice] = useState('');
   const [isinCopied, setIsinCopied] = useState(false);
   const [remoteIsins, setRemoteIsins] = useState<Record<string, string>>({});
   const [discoveredIsins, setDiscoveredIsins] = useState<Record<string, string>>({});
   const [isCheckingIsin, setIsCheckingIsin] = useState(false);
+  const prevBillTypeRef = useRef<'NTB' | 'OMO' | null>(null);
 
   // --- Initialization ---
   useEffect(() => {
@@ -250,6 +252,20 @@ export default function App() {
   useEffect(() => {
     setIsinCopied(false);
   }, [selectedIsin]);
+
+  // Default Tax % to 10% WHT when switching to an NTB, and 0% when switching to an OMO
+  useEffect(() => {
+    const nextType = selectedMaturity?.type ?? null;
+    if (nextType === prevBillTypeRef.current) return;
+    prevBillTypeRef.current = nextType;
+    if (nextType === 'NTB') {
+      setTaxRate('10%');
+    } else if (nextType === 'OMO') {
+      setTaxRate('0%');
+    } else {
+      setTaxRate('');
+    }
+  }, [selectedMaturity?.type]);
 
   // Automatically check /api/isin for newly issued future bills when running with a backend/serverless route
   useEffect(() => {
@@ -415,6 +431,18 @@ export default function App() {
     setPrice(`₦${pricePer100.toFixed(6)}`);
     setYieldVal(`${effectiveYield.toFixed(6)}%`);
   }, [targetField, consideration, discountRate, tenorInfo]);
+
+  const netYieldVal = useMemo(() => {
+    const grossNum = parseFloat(yieldVal.replace(/%/g, ''));
+    if (isNaN(grossNum)) return '';
+
+    const cleanTax = taxRate.replace(/%/g, '').trim();
+    const taxNum = cleanTax === '' ? 0 : parseFloat(cleanTax);
+    if (isNaN(taxNum) || taxNum < 0 || taxNum > 100) return '';
+
+    const netYield = grossNum * (1 - taxNum / 100);
+    return `${netYield.toFixed(6)}%`;
+  }, [yieldVal, taxRate]);
 
   const considerationExceedsFaceValue = useMemo(() => {
     if (targetField !== 'discountRate') return false;
@@ -661,6 +689,39 @@ export default function App() {
     setDiscountRate(discountRate.replace('%', ''));
   };
 
+  const handleTaxRateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value.replace(/%/g, '');
+    if (val === '' || val === '.') {
+      setTaxRate(val);
+      return;
+    }
+    const parsed = Number(val);
+    if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
+      setTaxRate(val);
+    }
+  };
+
+  const handleTaxRateFocus = () => {
+    setTaxRate(taxRate.replace(/%/g, ''));
+  };
+
+  const handleTaxRateBlur = () => {
+    const cleanVal = taxRate.replace(/%/g, '').trim();
+    if (cleanVal === '') {
+      setTaxRate('');
+      return;
+    }
+    const val = parseFloat(cleanVal);
+    if (!isNaN(val) && val >= 0 && val <= 100) {
+      const formatted = val.toLocaleString('en-US', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 4,
+        useGrouping: false,
+      });
+      setTaxRate(`${formatted}%`);
+    }
+  };
+
   const handleSettlementFocus = () => {
     if (settlementDate && settlementDateType === 'text') {
       const date = new Date(settlementDate);
@@ -898,16 +959,43 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Results */}
-                <div>
-                  <label htmlFor="yieldCalculated" className="block text-sm font-medium text-gray-700">Yield (%)</label>
-                  <input
-                    type="text"
-                    id="yieldCalculated"
-                    value={yieldVal}
-                    className="mt-0.5 block w-full px-3 py-1.5 bg-gray-100 border border-gray-300 rounded-md shadow-sm"
-                    disabled
-                  />
+                {/* Results: Gross Yield, Tax %, Net Yield */}
+                <div className="grid grid-cols-[1fr_0.72fr_1fr] gap-2">
+                  <div>
+                    <label htmlFor="grossYieldCalculated" className="block text-sm font-medium text-gray-700 whitespace-nowrap">Gross Yield</label>
+                    <input
+                      type="text"
+                      id="grossYieldCalculated"
+                      value={yieldVal}
+                      className="mt-0.5 block w-full px-2.5 py-1.5 text-sm tabular-nums bg-gray-100 border border-gray-300 rounded-md shadow-sm"
+                      disabled
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="taxRate" className="block text-sm font-medium text-gray-700 whitespace-nowrap">Tax %</label>
+                    <input
+                      type="text"
+                      id="taxRate"
+                      inputMode="decimal"
+                      value={taxRate}
+                      onChange={handleTaxRateChange}
+                      onFocus={handleTaxRateFocus}
+                      onBlur={handleTaxRateBlur}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                      className="mt-0.5 block w-full px-2.5 py-1.5 text-sm tabular-nums bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500"
+                      placeholder="10%"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="netYieldCalculated" className="block text-sm font-medium text-gray-700 whitespace-nowrap">Net Yield</label>
+                    <input
+                      type="text"
+                      id="netYieldCalculated"
+                      value={netYieldVal}
+                      className="mt-0.5 block w-full px-2.5 py-1.5 text-sm font-semibold text-gray-900 tabular-nums bg-gray-100 border border-gray-300 rounded-md shadow-sm"
+                      disabled
+                    />
+                  </div>
                 </div>
                 <div>
                   <label htmlFor="tenorCalculated" className="block text-sm font-medium text-gray-700">Tenor (days)</label>
