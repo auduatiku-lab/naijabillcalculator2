@@ -17,20 +17,26 @@ interface MaturityItem {
   isin: string;
 }
 
-function buildMaturityItem(dateStr: string, type: 'OMO' | 'NTB'): MaturityItem {
+function buildMaturityItem(dateStr: string, type: 'OMO' | 'NTB', isSpecial = false): MaturityItem {
   const [y, m, d] = dateStr.split('-').map(Number);
   const formattedDate = `${d} ${MONTHS_SHORT[m - 1]} ${y}`;
+  const labelSuffix = type === 'OMO' && isSpecial ? 'Special OMO' : type;
   return {
-    value: `${formattedDate} ${type}`,
+    value: `${formattedDate} ${labelSuffix}`,
     dateStr,
     type,
     isin: getBillIsin(dateStr, type),
   };
 }
 
-// Known off-day CBN maturities (e.g., holiday-shifted Wednesday OMOs)
-const EXTRA_OFF_DAY_MATURITIES: ReadonlyArray<readonly [string, 'OMO' | 'NTB']> = [
-  ['2027-05-05', 'OMO'],
+// Known off-day CBN maturities (holiday-shifted OMOs and Special/Bilateral OMO bills)
+const EXTRA_OFF_DAY_MATURITIES: ReadonlyArray<readonly [string, 'OMO' | 'NTB', boolean]> = [
+  ['2027-01-07', 'OMO', true],
+  ['2027-01-14', 'OMO', true],
+  ['2027-01-21', 'OMO', true],
+  ['2027-01-28', 'OMO', true],
+  ['2027-04-26', 'OMO', true],
+  ['2027-05-05', 'OMO', false],
 ];
 
 const MATURITY_INVENTORY: MaturityItem[] = (() => {
@@ -55,10 +61,10 @@ const MATURITY_INVENTORY: MaturityItem[] = (() => {
     current.setDate(current.getDate() + 1);
   }
 
-  for (const [dateStr, type] of EXTRA_OFF_DAY_MATURITIES) {
+  for (const [dateStr, type, isSpecial] of EXTRA_OFF_DAY_MATURITIES) {
     const key = `${type}:${dateStr}`;
     if (!itemsByKey.has(key)) {
-      itemsByKey.set(key, buildMaturityItem(dateStr, type));
+      itemsByKey.set(key, buildMaturityItem(dateStr, type, isSpecial));
     }
   }
 
@@ -133,6 +139,7 @@ export default function App() {
   const [, setPrice] = useState('');
   const [isinCopied, setIsinCopied] = useState(false);
   const [remoteIsins, setRemoteIsins] = useState<Record<string, string>>({});
+  const [remoteSpecialOmoDates, setRemoteSpecialOmoDates] = useState<string[]>([]);
   const [discoveredIsins, setDiscoveredIsins] = useState<Record<string, string>>({});
   const [isCheckingIsin, setIsCheckingIsin] = useState(false);
   const prevBillTypeRef = useRef<'NTB' | 'OMO' | null>(null);
@@ -162,7 +169,7 @@ export default function App() {
         const contentType = res.headers.get('content-type') || '';
         return res.ok && contentType.includes('application/json') ? res.json() : null;
       })
-      .then((data: { ntb?: Record<string, unknown>; omo?: Record<string, unknown> } | null) => {
+      .then((data: { ntb?: Record<string, unknown>; omo?: Record<string, unknown>; specialOmoDates?: unknown[] } | null) => {
         if (controller.signal.aborted || !data || typeof data !== 'object') return;
         const merged: Record<string, string> = {};
         for (const [billType, bucket] of [
@@ -181,6 +188,12 @@ export default function App() {
           }
         }
         setRemoteIsins(merged);
+        if (Array.isArray(data.specialOmoDates)) {
+          const validSpecialDates = data.specialOmoDates.filter(
+            (d): d is string => typeof d === 'string' && validDatePattern.test(d)
+          );
+          setRemoteSpecialOmoDates(validSpecialDates);
+        }
       })
       .catch(() => {
         // Ignore offline/abort errors; local registry remains active
@@ -191,16 +204,27 @@ export default function App() {
     };
   }, []);
 
-  // --- Combined Maturity Inventory (including any off-day bills from isins.json) ---
+  // --- Combined Maturity Inventory (including any off-day / special OMO bills from isins.json) ---
   const allMaturities = useMemo(() => {
     const existingKeys = new Set(MATURITY_INVENTORY.map((item) => `${item.type}:${item.dateStr}`));
     const extras: MaturityItem[] = [];
+
+    for (const dateStr of remoteSpecialOmoDates) {
+      const key = `OMO:${dateStr}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      extras.push({
+        ...buildMaturityItem(dateStr, 'OMO', true),
+        isin: remoteIsins[key] || getBillIsin(dateStr, 'OMO'),
+      });
+    }
 
     for (const [key, isinVal] of Object.entries(remoteIsins) as Array<[string, string]>) {
       if (existingKeys.has(key)) continue;
       const [type, dateStr] = key.split(':') as ['OMO' | 'NTB', string];
       if ((type === 'OMO' || type === 'NTB') && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-        extras.push({ ...buildMaturityItem(dateStr, type), isin: isinVal });
+        existingKeys.add(key);
+        extras.push({ ...buildMaturityItem(dateStr, type, type === 'OMO'), isin: isinVal });
       }
     }
 
@@ -208,7 +232,7 @@ export default function App() {
     return [...MATURITY_INVENTORY, ...extras].sort(
       (a, b) => a.dateStr.localeCompare(b.dateStr) || a.type.localeCompare(b.type)
     );
-  }, [remoteIsins]);
+  }, [remoteIsins, remoteSpecialOmoDates]);
 
   // --- Filtered Maturities ---
   const filteredMaturities = useMemo(() => {
@@ -820,23 +844,26 @@ export default function App() {
                           discountRateRef.current?.focus();
                         }
                       }}
-                      className={`block w-full pl-3 py-1.5 bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 ${
-                        tenorText.length > 0 ? 'pr-[140px] md:pr-[225px]' : 'pr-10'
-                      }`}
+                      className="block w-full pl-3 pr-9 py-1.5 bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500"
                       placeholder="Type to search for a maturity..."
                     />
                     
                     {tenorText.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={clearTenor}
-                        className="absolute right-[140px] md:right-[225px] top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-red-500 focus:outline-none p-1 rounded-full hover:bg-gray-100 transition-colors"
-                        title="Clear selection"
-                      >
-                        <svg className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                          <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                        </svg>
-                      </button>
+                      <div className="pointer-events-none absolute inset-0 flex items-center pl-3 pr-2 overflow-hidden">
+                        <span aria-hidden="true" className="invisible whitespace-pre truncate">
+                          {tenorText}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={clearTenor}
+                          className="pointer-events-auto ml-1.5 shrink-0 text-gray-400 hover:text-red-500 focus:outline-none p-1 rounded-full hover:bg-gray-100 transition-colors"
+                          title="Clear selection"
+                        >
+                          <svg className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                            <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                          </svg>
+                        </button>
+                      </div>
                     )}
                   </div>
                   <datalist id="maturities">

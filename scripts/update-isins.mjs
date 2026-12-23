@@ -93,10 +93,18 @@ const SEED_NTB_ISSUES = [
   ['2027-11-25', '03'],
   ['2027-12-02', '03'],
   ['2027-12-09', '03'],
+  ['2027-12-16', '03'],
 ];
 
 const SEED_DATA = {
   latestOmoLetter: 'M',
+  specialOmoDates: [
+    '2027-01-07',
+    '2027-01-14',
+    '2027-01-21',
+    '2027-01-28',
+    '2027-04-26',
+  ],
   ntb: Object.fromEntries(
     SEED_NTB_ISSUES.map(([dateStr, tenorCode]) => [dateStr, buildNtbIsin(dateStr, tenorCode)])
   ),
@@ -192,6 +200,7 @@ function sortRecord(obj) {
 async function main() {
   let current = {
     latestOmoLetter: SEED_DATA.latestOmoLetter,
+    specialOmoDates: new Set(SEED_DATA.specialOmoDates),
     ntb: { ...SEED_DATA.ntb },
     omo: { ...SEED_DATA.omo },
   };
@@ -204,6 +213,13 @@ async function main() {
         typeof parsed.latestOmoLetter === 'string' && /^[A-Z]$/.test(parsed.latestOmoLetter)
           ? parsed.latestOmoLetter
           : current.latestOmoLetter;
+      if (Array.isArray(parsed.specialOmoDates)) {
+        for (const d of parsed.specialOmoDates) {
+          if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+            current.specialOmoDates.add(d);
+          }
+        }
+      }
       current.ntb = { ...current.ntb, ...(parsed.ntb || {}) };
       current.omo = { ...current.omo, ...(parsed.omo || {}) };
     }
@@ -257,9 +273,12 @@ async function main() {
 
   const omoDates = [...new Set((omoFilter.data || []).map((x) => parseTickerDate(x.ticker)).filter(Boolean))].sort();
   for (const dateStr of omoDates) {
-    if (current.omo[dateStr]) continue;
     const [y, m, d] = dateStr.split('-').map(Number);
     const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (dayOfWeek !== 2) {
+      current.specialOmoDates.add(dateStr);
+    }
+    if (current.omo[dateStr]) continue;
     // Skip legacy early-2026 non-Tuesday OMOs (maturing Jan-Apr 2027) so we don't burn rate limit on old series
     if (dayOfWeek !== 2 && dateStr < '2027-05-01') continue;
 
@@ -300,9 +319,11 @@ async function main() {
     }
   }
 
+  const sortedSpecialOmoDates = [...current.specialOmoDates].sort();
   const nextPayload = {
     updatedAt: new Date().toISOString(),
     latestOmoLetter: current.latestOmoLetter,
+    specialOmoDates: sortedSpecialOmoDates,
     ntb: sortRecord(current.ntb),
     omo: sortRecord(current.omo),
   };
@@ -312,6 +333,7 @@ async function main() {
     const prev = JSON.parse(await fs.readFile(OUTPUT_PATH, 'utf8'));
     existingWithoutTimestamp = JSON.stringify({
       latestOmoLetter: prev.latestOmoLetter,
+      specialOmoDates: prev.specialOmoDates || [],
       ntb: prev.ntb,
       omo: prev.omo,
     });
@@ -321,6 +343,7 @@ async function main() {
 
   const nextWithoutTimestamp = JSON.stringify({
     latestOmoLetter: nextPayload.latestOmoLetter,
+    specialOmoDates: nextPayload.specialOmoDates,
     ntb: nextPayload.ntb,
     omo: nextPayload.omo,
   });

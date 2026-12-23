@@ -96,6 +96,7 @@ const VERIFIED_NTB_ISSUES: ReadonlyArray<readonly [string, '01' | '02' | '03']> 
   ['2027-11-25', '03'],
   ['2027-12-02', '03'],
   ['2027-12-09', '03'],
+  ['2027-12-16', '03'],
 ];
 
 export const NTB_ISIN_BY_DATE: Record<string, string> = Object.fromEntries(
