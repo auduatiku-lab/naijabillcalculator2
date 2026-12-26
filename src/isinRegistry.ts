@@ -78,6 +78,7 @@ const VERIFIED_NTB_ISSUES: ReadonlyArray<readonly [string, '01' | '02' | '03']> 
   ['2027-06-03', '03'],
   ['2027-06-10', '02'],
   ['2027-06-17', '03'],
+  ['2027-06-24', '02'],
   // Q3 2027 maturities
   ['2027-07-08', '03'],
   ['2027-07-15', '03'],
@@ -97,6 +98,7 @@ const VERIFIED_NTB_ISSUES: ReadonlyArray<readonly [string, '01' | '02' | '03']> 
   ['2027-12-02', '03'],
   ['2027-12-09', '03'],
   ['2027-12-16', '03'],
+  ['2027-12-23', '03'],
 ];
 
 export const NTB_ISIN_BY_DATE: Record<string, string> = Object.fromEntries(
@@ -140,6 +142,7 @@ export const OMO_ISIN_BY_DATE: Record<string, string> = {
   '2027-10-05': 'NGO6L0510271',
   '2027-10-19': 'NGO8L1910278',
   '2027-11-02': 'NGO4L0211271',
+  '2027-11-16': 'NGO2M1611273',
 };
 
 export function getBillIsin(dateStr: string, type: 'NTB' | 'OMO'): string {

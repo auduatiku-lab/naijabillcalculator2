@@ -2,8 +2,9 @@ name: Update NTB and OMO ISINs
 
 on:
   schedule:
-    # Runs Monday–Friday at 19:00 UTC (20:00 WAT), after CBN auctions settle
-    - cron: '0 19 * * 1-5'
+    # Runs every 4 hours Monday–Friday plus Saturday midday UTC to catch newly indexed CBN auctions promptly
+    - cron: '0 */4 * * 1-5'
+    - cron: '0 12 * * 6'
   workflow_dispatch:
 
 permissions:

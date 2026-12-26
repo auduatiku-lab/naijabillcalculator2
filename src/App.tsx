@@ -143,6 +143,8 @@ export default function App() {
   const [discoveredIsins, setDiscoveredIsins] = useState<Record<string, string>>({});
   const [isCheckingIsin, setIsCheckingIsin] = useState(false);
   const prevBillTypeRef = useRef<'NTB' | 'OMO' | null>(null);
+  const lastRemoteRefreshRef = useRef<number>(0);
+  const negativeLookupAtRef = useRef<Record<string, number>>({});
 
   // --- Initialization ---
   useEffect(() => {
@@ -156,51 +158,74 @@ export default function App() {
     setSettlementDate(formatted);
   }, []);
 
-  // Load auto-updated public/isins.json so static frontends (e.g. GitHub Pages/Vercel) always receive fresh ISINs
+  // Load auto-updated public/isins.json on mount and whenever the tab returns to focus (every 5 min)
   useEffect(() => {
-    const controller = new AbortController();
     const validIsinPattern = /^NG[OT][0-9A-Z]{8}\d$/;
     const validDatePattern = /^\d{4}-\d{2}-\d{2}$/;
     const baseUrl = import.meta.env.BASE_URL || '/';
-    const isinsUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}isins.json`;
+    const baseIsinsUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}isins.json`;
+    let activeController: AbortController | null = null;
 
-    fetch(isinsUrl, { cache: 'no-cache', signal: controller.signal })
-      .then((res) => {
-        const contentType = res.headers.get('content-type') || '';
-        return res.ok && contentType.includes('application/json') ? res.json() : null;
-      })
-      .then((data: { ntb?: Record<string, unknown>; omo?: Record<string, unknown>; specialOmoDates?: unknown[] } | null) => {
-        if (controller.signal.aborted || !data || typeof data !== 'object') return;
-        const merged: Record<string, string> = {};
-        for (const [billType, bucket] of [
-          ['NTB', data.ntb],
-          ['OMO', data.omo],
-        ] as const) {
-          if (!bucket || typeof bucket !== 'object') continue;
-          for (const [dateStr, isinVal] of Object.entries(bucket)) {
-            if (
-              validDatePattern.test(dateStr) &&
-              typeof isinVal === 'string' &&
-              validIsinPattern.test(isinVal)
-            ) {
-              merged[`${billType}:${dateStr}`] = isinVal;
+    const loadRemoteRegistry = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRemoteRefreshRef.current < 5 * 60 * 1000) return;
+      lastRemoteRefreshRef.current = now;
+
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
+      fetch(`${baseIsinsUrl}?t=${now}`, { cache: 'no-store', signal: controller.signal })
+        .then((res) => {
+          const contentType = res.headers.get('content-type') || '';
+          return res.ok && contentType.includes('application/json') ? res.json() : null;
+        })
+        .then((data: { ntb?: Record<string, unknown>; omo?: Record<string, unknown>; specialOmoDates?: unknown[] } | null) => {
+          if (controller.signal.aborted || !data || typeof data !== 'object') return;
+          const merged: Record<string, string> = {};
+          for (const [billType, bucket] of [
+            ['NTB', data.ntb],
+            ['OMO', data.omo],
+          ] as const) {
+            if (!bucket || typeof bucket !== 'object') continue;
+            for (const [dateStr, isinVal] of Object.entries(bucket)) {
+              if (
+                validDatePattern.test(dateStr) &&
+                typeof isinVal === 'string' &&
+                validIsinPattern.test(isinVal)
+              ) {
+                merged[`${billType}:${dateStr}`] = isinVal;
+              }
             }
           }
-        }
-        setRemoteIsins(merged);
-        if (Array.isArray(data.specialOmoDates)) {
-          const validSpecialDates = data.specialOmoDates.filter(
-            (d): d is string => typeof d === 'string' && validDatePattern.test(d)
-          );
-          setRemoteSpecialOmoDates(validSpecialDates);
-        }
-      })
-      .catch(() => {
-        // Ignore offline/abort errors; local registry remains active
-      });
+          setRemoteIsins(merged);
+          if (Array.isArray(data.specialOmoDates)) {
+            const validSpecialDates = data.specialOmoDates.filter(
+              (d): d is string => typeof d === 'string' && validDatePattern.test(d)
+            );
+            setRemoteSpecialOmoDates(validSpecialDates);
+          }
+        })
+        .catch(() => {
+          // Ignore offline/abort errors; local registry remains active
+        });
+    };
+
+    loadRemoteRegistry(true);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadRemoteRegistry(false);
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
-      controller.abort();
+      activeController?.abort();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, []);
 
@@ -299,7 +324,13 @@ export default function App() {
     }
 
     const key = `${selectedMaturity.type}:${selectedMaturity.dateStr}`;
-    if (key in remoteIsins || key in discoveredIsins) {
+    if (remoteIsins[key] || discoveredIsins[key]) {
+      setIsCheckingIsin(false);
+      return;
+    }
+
+    const lastNegativeAt = negativeLookupAtRef.current[key] ?? 0;
+    if (Date.now() - lastNegativeAt < 5 * 60 * 1000) {
       setIsCheckingIsin(false);
       return;
     }
@@ -312,7 +343,7 @@ export default function App() {
       type: selectedMaturity.type,
     });
 
-    fetch(`/api/isin?${params.toString()}`, { signal: controller.signal })
+    fetch(`/api/isin?${params.toString()}`, { cache: 'no-store', signal: controller.signal })
       .then((res) => {
         const contentType = res.headers.get('content-type') || '';
         return res.ok && contentType.includes('application/json') ? res.json() : null;
@@ -323,7 +354,11 @@ export default function App() {
           typeof data.isin === 'string' && /^NG[OT][0-9A-Z]{8}\d$/.test(data.isin)
             ? data.isin
             : '';
-        setDiscoveredIsins((prev) => ({ ...prev, [key]: resolved }));
+        if (resolved) {
+          setDiscoveredIsins((prev) => ({ ...prev, [key]: resolved }));
+        } else {
+          negativeLookupAtRef.current[key] = Date.now();
+        }
       })
       .catch(() => {
         // Ignore aborts, offline errors, or static-host 404s
